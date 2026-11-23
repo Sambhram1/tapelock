@@ -11,3 +11,4 @@ contracts/broadcast/*/31337/
 contracts/broadcast/**/dry-run/
 !.env.testnet
 .playwright-mcp/
+contracts/broadcast/**/*.lock
