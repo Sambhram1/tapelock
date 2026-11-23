@@ -130,10 +130,18 @@ export function useWallet(): WalletState {
   return ctx;
 }
 
-/** Wait for a submitted transaction and fail loudly if it reverted. */
+/**
+ * Wait for a submitted transaction and fail loudly if it reverted. Public X Layer RPCs are
+ * load-balanced and replicas can lag, so also wait (bounded) until reads see the receipt's block;
+ * otherwise the UI re-reads stale state right after a confirmed write.
+ */
 export async function confirm(hash: Hash): Promise<TransactionReceipt> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== 'success') throw new Error(`Transaction ${hash} reverted`);
+  for (let i = 0; i < 20; i++) {
+    if ((await publicClient.getBlockNumber({ cacheTime: 0 })) >= receipt.blockNumber) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
   return receipt;
 }
 

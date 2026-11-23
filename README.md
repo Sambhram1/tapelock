@@ -65,5 +65,15 @@ cd ../web && npm run build -- --mode testnet
 
 ## Status
 
-Unaudited hackathon code. The mainnet integration is covered by fork tests; the testnet deployment
-is pending.
+Unaudited hackathon code. The mainnet integration is covered by fork tests.
+
+**X Layer testnet (chain 1952)**, deployed and smoke-tested (create → sign → settle, escrow #1):
+
+| Contract | Address |
+| --- | --- |
+| TapeLockEscrow | `0x2cfdE3DAC14D5Def7F279a66FE1D00a0727e0B4E` |
+| TestnetFactory | `0x6E28AEAc51dC9d02b0696AF38BA4bcD6936497d7` |
+| TestnetProcessor (template circuits #1–4) | `0x0C8c745f79A6fc22b0399505c5143E77c992bE65` |
+
+TapeOut is not deployed on testnet, so the testnet build uses a stand-in processor whose eval matches the
+mainnet processors (see `TestnetEquivalenceForkTest`). Record: `contracts/deployments/xlayer-testnet.json`.

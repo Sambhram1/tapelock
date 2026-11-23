@@ -1,0 +1,14 @@
+{
+  "chainId": 1952,
+  "deployer": "0xd22e9ac2fea43c846242b94e63df6e3ff77b911b",
+  "factory": "0x6e28aeac51dc9d02b0696af38ba4bcd6936497d7",
+  "processor": "0x0c8c745f79a6fc22b0399505c5143e77c992be65",
+  "escrow": "0x2cfde3dac14d5def7f279a66fe1d00a0727e0b4e",
+  "circuits": {
+    "milestone": 1,
+    "buyer-protection": 2,
+    "deadline-deposit": 3,
+    "committee": 4
+  },
+  "deployedAtBlock": 46997384
+}
