@@ -10,5 +10,6 @@ contracts/broadcast/*/31337/
 .DS_Store
 contracts/broadcast/**/dry-run/
 !.env.testnet
+!.env.production
 .playwright-mcp/
 contracts/broadcast/**/*.lock

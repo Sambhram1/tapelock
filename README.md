@@ -67,6 +67,21 @@ cd ../web && npm run build -- --mode testnet
 
 Unaudited hackathon code. The mainnet integration is covered by fork tests.
 
+**X Layer mainnet (chain 196)**, deployed against the live TapeOut factory:
+
+| Contract | Address |
+| --- | --- |
+| TapeLockEscrow | `0x455e30CBd157C4e5303CCb8Ed922C8b006357117` |
+| Committee circuit (2-of-3 majority) | FAB-Genisis `0x87BFCa3494Aa228fF589ab9B642143A5e8c8F9a6` #65, registered |
+
+Record: `contracts/deployments/xlayer-mainnet.json`. Redeploy with:
+
+```sh
+cd contracts
+forge script script/DeployMainnet.s.sol --rpc-url xlayer --broadcast --slow --account <keystore>
+node script/record-mainnet.mjs        # verifies onchain, writes deployments/ and web/.env.production
+```
+
 **X Layer testnet (chain 1952)**, deployed and smoke-tested (create → sign → settle, escrow #1):
 
 | Contract | Address |

@@ -1,0 +1,16 @@
+{
+  "chainId": 196,
+  "deployer": "0xd5e7d41d202a98c8cfa4986bbf1760e493b49222",
+  "escrow": "0x455e30cbd157c4e5303ccb8ed922c8b006357117",
+  "tapeoutFactory": "0x1f09daefa827f02cbb40967cc91b259763760761",
+  "committeeCircuit": {
+    "processor": "0x87bfca3494aa228ff589ab9b642143a5e8c8f9a6",
+    "id": 65,
+    "key": "0x5ed319d2c01495a40b47cd314b6f897b29db9207f1e336914c740e0a30067a89"
+  },
+  "deployedAtBlock": 77195890,
+  "transactions": [
+    "0x672449df3fd567fd1441e7601a09441d016a13d90101c5ec02c26c7881dfa215",
+    "0x6b4788176ba47e2caca8babe02a22b725785e967ed93ab89f2ebbd7f9638912f"
+  ]
+}
