@@ -10,7 +10,7 @@ import {
   type CompiledPolicy,
 } from './circuit';
 import { NET } from '../config';
-import { confirm, publicClient, type Wallet } from './wallet';
+import { confirm, publicClient, type Wallet, writer } from './wallet';
 
 export type CircuitRef = { processor: Address; id: bigint };
 
@@ -179,7 +179,7 @@ export async function tapeOutPolicy(
   onStep: (s: TapeOutStep) => void,
 ): Promise<CircuitRef> {
   const account = wallet.address;
-  const base = { account, chain: wallet.client.chain } as const;
+  const base = writer(wallet);
   if (quote.latches) throw new Error('Policies are stateless; latches are not supported.');
   if (!canAffordTapeOut(quote)) throw new Error('Not enough BEM/OKB for this tape-out.');
 

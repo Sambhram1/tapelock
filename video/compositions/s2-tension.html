@@ -1,0 +1,51 @@
+<template>
+  <style>
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 400; src: url('assets/fonts/ibm-plex-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 500; src: url('assets/fonts/ibm-plex-sans-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 600; src: url('assets/fonts/ibm-plex-sans-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 700; src: url('assets/fonts/ibm-plex-sans-latin-700-normal.woff2') format('woff2'); }
+
+#root { position: absolute; inset: 0; background: #f4f2ec; overflow: hidden; font-family: 'IBM Plex Sans', sans-serif; color: #15140f; }
+.mono { font-family: 'IBM Plex Mono', monospace; }
+.card { background: #fffefb; border: 1px solid #e0dccf; border-radius: 14px; box-shadow: 0 24px 48px -28px rgba(40,30,10,.35); }
+.eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 28px; letter-spacing: .08em; text-transform: uppercase; color: #7c786d; }
+
+.h { font-size: 96px; font-weight: 600; letter-spacing: -0.03em; margin-top: 8px; }
+.mini { padding: 34px 40px; }
+.amt { font-size: 64px; font-weight: 500; }
+.lbl { font-size: 30px; color: #45433b; margin-top: 8px; }
+.box { padding: 44px 56px; }
+.box-h { font-size: 44px; font-weight: 600; display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+.dot { width: 22px; height: 22px; border-radius: 50%; background: #9a5a00; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { font-size: 44px; padding: 20px 0; border-top: 1px solid #e0dccf; opacity: 0; }
+.say { font-size: 64px; font-weight: 600; letter-spacing: -0.02em; opacity: 0; }
+.say b { font-weight: 600; }
+.acc { color: #ff5410; }
+
+  </style>
+  <div id="root" data-composition-id="s2-tension" data-width="1920" data-height="1080">
+    <div id="s2-head" class="clip " data-start="0" data-duration="10.57" style="position:absolute;left:150px;top:140px;"><span class="eyebrow">The usual fix</span><div class="h">An escrow service</div></div>
+    <div id="s2-inv" class="clip " data-start="0" data-duration="10.57" style="position:absolute;left:150px;top:420px;width:560px;"><div class="card mini"><div class="mono amt">1,200 USD₮0</div><div class="lbl">Logo design, final files</div></div></div>
+    <div id="s2-box" class="clip " data-start="0" data-duration="10.57" style="position:absolute;left:870px;top:330px;width:900px;"><div class="card box">
+        <div class="box-h"><span class="dot"></span>Middleman</div>
+        <ul>
+          <li id="s2-l1">Holds your money</li>
+          <li id="s2-l2">Takes a cut</li>
+          <li id="s2-l3">Decides who wins a dispute</li>
+        </ul>
+      </div></div>
+    <div id="s2-line" class="clip " data-start="0" data-duration="10.57" style="position:absolute;left:150px;top:860px;width:1620px;"><div class="say">You end up trusting <b>a person</b>, <span class="acc">not a rule.</span></div></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    tl.fromTo("#s2-inv .mini", { x: 0 }, { x: 740, y: -10, scale: 0.6, opacity: 0.0, duration: 0.8, ease: "power2.inOut" }, 1.6);
+    tl.fromTo("#s2-l1", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 2.6);
+    tl.fromTo("#s2-l2", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 4.2);
+    tl.fromTo("#s2-l3", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 5.3);
+    tl.fromTo("#s2-line .say", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 7.3);
+
+    window.__timelines["s2-tension"] = tl;
+  </script>
+</template>

@@ -7,7 +7,7 @@ import { describeRule, negatedInputs } from '../lib/describe';
 import { readEscrow, type EscrowInput, type EscrowView } from '../lib/escrow';
 import { analyzePolicy, loadCircuit, type PolicyRow } from '../lib/policy';
 import { CUSTOM_TEMPLATE, TEMPLATES, type InputSpec, type Template } from '../lib/templates';
-import { confirm, errorMessage, publicClient, useWallet } from '../lib/wallet';
+import { confirm, errorMessage, publicClient, useWallet, writer } from '../lib/wallet';
 import { Rule } from '../components/Rule';
 import { TruthTable } from '../components/TruthTable';
 import { ActionButton, Addr, Amount, Badge, duration, Icon, relativeTime } from '../components/ui';
@@ -130,7 +130,7 @@ export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
   const refundRule = template ? describeRule(template.refund) : null;
   // Signing these holds the payout back (a dispute, say), so they are never the prominent action.
   const blocking = negatedInputs(releaseRule);
-  const base = wallet ? ({ account: wallet.address, chain: wallet.client.chain } as const) : null;
+  const base = wallet ? writer(wallet) : null;
 
   const write = async (functionName: Write, k?: number) => {
     if (!wallet || !base) throw new Error('Connect a wallet first');

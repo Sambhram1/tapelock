@@ -23,6 +23,16 @@ export const publicClient = createPublicClient({ chain, transport: http(RPC_URL)
 
 export type Wallet = { address: Address; client: WalletClient; kind: 'injected' | 'dev' };
 
+/**
+ * Account and chain for `writeContract`. Use the client's own account, never the bare address: for the
+ * dev key it is a local account that signs in the app, while a bare address makes viem ask the node to
+ * sign (`eth_sendTransaction`), which only works for accounts the node has unlocked.
+ */
+export function writer(wallet: Wallet) {
+  if (!wallet.client.account) throw new Error('Wallet has no account');
+  return { account: wallet.client.account, chain: wallet.client.chain } as const;
+}
+
 type WalletState = {
   wallet: Wallet | null;
   connecting: boolean;

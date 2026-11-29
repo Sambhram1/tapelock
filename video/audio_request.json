@@ -1,0 +1,57 @@
+{
+  "lang": "en",
+  "style": "calm, clear, warm product demo narration; confident, not salesy",
+  "lines": [
+    {
+      "id": "s1-hook",
+      "text": "Day thirty-one. The logo was delivered weeks ago. The twelve-hundred-dollar invoice is still unpaid, and the client says: next week."
+    },
+    {
+      "id": "s2-tension",
+      "text": "The usual fix is an escrow service. A middleman holds the money, takes a cut, and decides who wins a dispute. You end up trusting a person, not a rule."
+    },
+    {
+      "id": "s3-reveal",
+      "text": "TapeLock is escrow on X Layer where a rule decides, and the rule is a chip."
+    },
+    {
+      "id": "s4-home",
+      "text": "You lock a payment behind a rule both sides can read, like: the client accepts, or a week passes with no dispute. That rule is taped out as a TapeOut circuit, so nobody can bend it later. Not the other side, and not us."
+    },
+    {
+      "id": "s5-create",
+      "text": "Here's the real flow. The client picks Milestone with auto-release, adds what it's for, the freelancer's wallet, a neutral arbiter, and twelve hundred U.S.D.T. zero. The rule shows up in plain English, and the summary says the freelancer receives eleven ninety-four after the half-percent fee. This rule's circuit is already onchain."
+    },
+    {
+      "id": "s6-lock",
+      "text": "One click locks the money in the escrow contract, with the circuit's fingerprint pinned to it. The page always leads with the next step. Right now, it's waiting on the client."
+    },
+    {
+      "id": "s7-pay",
+      "text": "The work is good, so the client signs: accepts the work. The rule ticks off live, and the escrow is ready. Anyone can press pay out. The contract runs the circuit onchain one more time, and the freelancer is paid. Eleven ninety-four, exactly."
+    },
+    {
+      "id": "s8-check",
+      "text": "Nobody has to take our word for it. One click downloads the circuit this escrow was locked with, and runs it right in your browser."
+    },
+    {
+      "id": "s9-tapeout",
+      "text": "TapeLock is built on TapeOut end to end. Every rule is a NAND-gate circuit on X Layer; the milestone rule is eleven gates. The two-of-three committee deal reuses a community circuit, FAB-Genisis sixty-five. And the app itself is stored onchain, on DeWEB."
+    },
+    {
+      "id": "s10-model",
+      "text": "It's for freelancers and agencies, peer-to-peer sellers, and DAOs paying out grants. The model is simple: half a percent when money is paid out. Refunds are free, and the ready-made rules cost nothing extra."
+    },
+    {
+      "id": "s11-end",
+      "text": "TapeLock. Paid when the work is done. Refunded when it isn't."
+    }
+  ],
+  "bgm": {
+    "mode": "retrieve",
+    "query": "calm minimal warm electronic pulse, gentle build, optimistic, 100 bpm, no vocals"
+  },
+  "provider": "kokoro",
+  "voice": "af_heart",
+  "speed": 1.0
+}

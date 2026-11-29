@@ -18,7 +18,7 @@ import {
   type TapeOutStep,
 } from '../lib/policy';
 import { CUSTOM_TEMPLATE, TEMPLATES, type InputSpec, type Role, type Template } from '../lib/templates';
-import { confirm, errorMessage, publicClient, useWallet } from '../lib/wallet';
+import { confirm, errorMessage, publicClient, useWallet, writer } from '../lib/wallet';
 import { Rule } from '../components/Rule';
 import { TruthTable } from '../components/TruthTable';
 import { ActionButton, Addr, Icon, relativeTime, short } from '../components/ui';
@@ -179,7 +179,7 @@ export function Create({ escrow, initialTemplate }: { escrow: Address; initialTe
 
   async function create() {
     if (!wallet || circuit.s !== 'ready') return;
-    const base = { account: wallet.address, chain: wallet.client.chain } as const;
+    const base = writer(wallet);
     if (token.address) {
       const allowance = await publicClient.readContract({ address: token.address, abi: erc20Abi, functionName: 'allowance', args: [wallet.address, escrow] });
       if (allowance < amountWei) {

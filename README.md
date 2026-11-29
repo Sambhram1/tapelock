@@ -13,6 +13,9 @@ Built for X Layer TapeOut Accelerate.
 
 **Live app:** https://8-2-436.tapekit.org (onchain site `8.2.436.tape`, served from TapeOut DeWEB on X Layer)
 
+**Hackathon submission:** [SUBMISSION.md](SUBMISSION.md) · **Development log:** [PROJECT_LOG.md](PROJECT_LOG.md) ·
+**Demo video:** [video/renders/tapelock-demo.mp4](video/renders/tapelock-demo.mp4) (2:15, built with HyperFrames in `video/`)
+
 ## Layout
 
 | Path | What |

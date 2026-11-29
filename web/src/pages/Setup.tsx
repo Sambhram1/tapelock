@@ -6,7 +6,7 @@ import { erc20Abi, factoryAbi, processorAbi } from '../lib/abi/tapeout';
 import { compilePolicy } from '../lib/circuit';
 import { findRegisteredCircuit, quoteTapeOut, tapeOutPolicy, TAPEOUT_STEP_LABEL, type CircuitRef, type TapeOutStep } from '../lib/policy';
 import { TEMPLATES } from '../lib/templates';
-import { confirm, publicClient, useWallet } from '../lib/wallet';
+import { confirm, publicClient, useWallet, writer } from '../lib/wallet';
 import { ActionButton, Addr, Badge } from '../components/ui';
 
 export const ESCROW_OVERRIDE_KEY = 'tapelock.escrow';
@@ -27,7 +27,7 @@ export function Setup({ escrow }: { escrow: Address | undefined }) {
         </button>
       </div>
     );
-  const base = { account: wallet.address, chain: wallet.client.chain } as const;
+  const base = writer(wallet);
 
   async function deploy() {
     const hash = await wallet!.client.deployContract({
