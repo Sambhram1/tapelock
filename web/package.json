@@ -14,7 +14,8 @@
     "check:abi": "tsx scripts/gen-abi.ts --check",
     "typecheck": "tsc -b",
     "export:templates": "tsx scripts/export-templates.ts",
-    "check:templates": "tsx scripts/export-templates.ts --check"
+    "check:templates": "tsx scripts/export-templates.ts --check",
+    "verify:mainnet": "tsx scripts/verify-mainnet.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

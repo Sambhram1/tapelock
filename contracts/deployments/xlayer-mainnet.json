@@ -12,5 +12,23 @@
   "transactions": [
     "0x672449df3fd567fd1441e7601a09441d016a13d90101c5ec02c26c7881dfa215",
     "0x6b4788176ba47e2caca8babe02a22b725785e967ed93ab89f2ebbd7f9638912f"
-  ]
+  ],
+  "templateCircuits": {
+    "milestone": {
+      "processor": "0xcc42b53b967f341534f285010f4fff67107b958a",
+      "id": 8
+    },
+    "buyer-protection": {
+      "processor": "0xcc42b53b967f341534f285010f4fff67107b958a",
+      "id": 9
+    },
+    "deadline-deposit": {
+      "processor": "0xcc42b53b967f341534f285010f4fff67107b958a",
+      "id": 10
+    },
+    "committee": {
+      "processor": "0x87bfca3494aa228ff589ab9b642143a5e8c8f9a6",
+      "id": 65
+    }
+  }
 }

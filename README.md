@@ -72,7 +72,10 @@ Unaudited hackathon code. The mainnet integration is covered by fork tests.
 | Contract | Address |
 | --- | --- |
 | TapeLockEscrow | `0x455e30CBd157C4e5303CCb8Ed922C8b006357117` |
-| Committee circuit (2-of-3 majority) | FAB-Genisis `0x87BFCa3494Aa228fF589ab9B642143A5e8c8F9a6` #65, registered |
+| Milestone circuit | Stamp `0xCc42b53B967F341534F285010F4ffF67107B958a` #8 |
+| Buyer-protection circuit | Stamp `0xCc42b53B967F341534F285010F4ffF67107B958a` #9 |
+| Deadline-deposit circuit | Stamp `0xCc42b53B967F341534F285010F4ffF67107B958a` #10 |
+| Committee circuit (2-of-3 majority) | FAB-Genisis `0x87BFCa3494Aa228fF589ab9B642143A5e8c8F9a6` #65 (community circuit, reused) |
 
 Record: `contracts/deployments/xlayer-mainnet.json`. Redeploy with:
 
@@ -80,6 +83,8 @@ Record: `contracts/deployments/xlayer-mainnet.json`. Redeploy with:
 cd contracts
 forge script script/DeployMainnet.s.sol --rpc-url xlayer --broadcast --slow --account <keystore>
 node script/record-mainnet.mjs        # verifies onchain, writes deployments/ and web/.env.production
+forge script script/TapeOutTemplatesMainnet.s.sol --rpc-url xlayer --broadcast --slow --account <keystore>
+cd ../web && npm run verify:mainnet   # every template's circuit vs its policy, on every input
 ```
 
 **X Layer testnet (chain 1952)**, deployed and smoke-tested (create → sign → settle, escrow #1):
