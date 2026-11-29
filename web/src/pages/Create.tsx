@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatUnits, getAddress, isAddress, parseEventLogs, parseUnits, zeroAddress, type Address } from 'viem';
-import { TOKENS } from '../config';
+import { EXPLORER, NET, TAPEOUT_PROCESSOR, TOKENS } from '../config';
 import { escrowAbi } from '../lib/abi/escrow.generated';
 import { erc20Abi } from '../lib/abi/tapeout';
 import { compilePolicy, type CompiledPolicy } from '../lib/circuit';
+import { describeRule } from '../lib/describe';
 import {
   analyzePolicy,
   canAffordTapeOut,
@@ -18,10 +19,10 @@ import {
 } from '../lib/policy';
 import { CUSTOM_TEMPLATE, TEMPLATES, type InputSpec, type Role, type Template } from '../lib/templates';
 import { confirm, errorMessage, publicClient, useWallet } from '../lib/wallet';
+import { Rule } from '../components/Rule';
 import { TruthTable } from '../components/TruthTable';
-import { ActionButton, Addr, Badge } from '../components/ui';
+import { ActionButton, Addr, Icon, relativeTime, short } from '../components/ui';
 import { navigate } from '../router';
-import { NET, TAPEOUT_PROCESSOR } from '../config';
 
 type CircuitState =
   | { s: 'idle' }
@@ -30,6 +31,9 @@ type CircuitState =
   | { s: 'missing' }
   | { s: 'mismatch' }
   | { s: 'error'; message: string };
+
+const ALL_KINDS = [...TEMPLATES, CUSTOM_TEMPLATE];
+const MAX_TITLE_BYTES = 96;
 
 function toLocalInput(d: Date) {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -42,27 +46,55 @@ function defaultTimes(inputs: InputSpec[]): Record<string, string> {
   return out;
 }
 
-export function Create({ escrow }: { escrow: Address }) {
+function Field({ label, hint, error, children }: { label: ReactNode; hint?: ReactNode; error?: string | null; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      {children}
+      {error ? <span className="field-error">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}
+    </label>
+  );
+}
+
+/** Shown only once something was typed, so an empty form isn't covered in red. */
+function addressError(value: string, self?: Address): string | null {
+  if (!value) return null;
+  if (!isAddress(value)) return 'That doesn’t look like a wallet address (0x followed by 40 characters).';
+  if (self && getAddress(value) === self) return 'This is your own address.';
+  return null;
+}
+
+export function Create({ escrow, initialTemplate }: { escrow: Address; initialTemplate?: string }) {
   const { wallet, connect } = useWallet();
-  const [template, setTemplate] = useState<Template>(TEMPLATES[0]);
+  const start = ALL_KINDS.find((k) => k.id === initialTemplate) ?? TEMPLATES[0];
+  const [template, setTemplate] = useState<Template>(start);
   const [custom, setCustom] = useState<Template>(CUSTOM_TEMPLATE);
   const t = template.id === 'custom' ? custom : template;
+  const { payer: payerName, payee: payeeName } = t.parties;
 
   const [title, setTitle] = useState('');
   const [payee, setPayee] = useState('');
   const [arbiter, setArbiter] = useState('');
   const [customApprovers, setCustomApprovers] = useState<Record<string, string>>({});
-  const [times, setTimes] = useState<Record<string, string>>(() => defaultTimes(TEMPLATES[0].inputs));
+  const [times, setTimes] = useState<Record<string, string>>(() => defaultTimes(start.inputs));
   const [tokenIdx, setTokenIdx] = useState(0);
   const [amount, setAmount] = useState('');
   const [circuit, setCircuit] = useState<CircuitState>({ s: 'idle' });
   const [quote, setQuote] = useState<TapeOutQuote | null>(null);
   const [step, setStep] = useState<TapeOutStep | null>(null);
+  const [feeBps, setFeeBps] = useState<number | null>(null);
 
   const pick = (next: Template) => {
     setTemplate(next);
     setTimes(defaultTimes(next.id === 'custom' ? custom.inputs : next.inputs));
   };
+
+  useEffect(() => {
+    publicClient.readContract({ address: escrow, abi: escrowAbi, functionName: 'feeBps' }).then(
+      (v) => setFeeBps(Number(v)),
+      () => setFeeBps(null),
+    );
+  }, [escrow]);
 
   // ---------------------------------------------------------------- policy
   const compiled = useMemo((): { policy: CompiledPolicy } | { error: string } => {
@@ -74,8 +106,10 @@ export function Create({ escrow }: { escrow: Address }) {
   }, [t]);
   const policy = 'policy' in compiled ? compiled.policy : null;
   const analysis = useMemo(() => (policy ? analyzePolicy(policy, t.inputs.map((i) => i.label)) : null), [policy, t]);
+  const releaseRule = useMemo(() => describeRule(t.release), [t.release]);
+  const refundRule = useMemo(() => describeRule(t.refund), [t.refund]);
 
-  // Resolve which onchain circuit implements this policy: a pinned ecosystem circuit, the registry, or none yet.
+  // Which onchain circuit implements this policy: a pinned ecosystem circuit, the registry, or none yet.
   useEffect(() => {
     if (!policy) return setCircuit({ s: 'idle' });
     let live = true;
@@ -111,25 +145,30 @@ export function Create({ escrow }: { escrow: Address }) {
   const needsArbiter = t.inputs.some((i) => i.kind === 'approval' && i.role === 'arbiter');
   const token = TOKENS[tokenIdx];
 
-  const problems: string[] = [];
-  if (!wallet) problems.push('Connect a wallet (you are the payer).');
-  if (!isAddress(payee)) problems.push('Enter the payee address.');
-  else if (wallet && getAddress(payee) === wallet.address) problems.push('Payee must differ from you.');
-  if (needsArbiter && !isAddress(arbiter)) problems.push('Enter the arbiter address.');
-  for (const i of t.inputs) {
-    if (i.kind === 'approval' && i.role === 'custom' && !isAddress(customApprovers[i.name] ?? '')) problems.push(`Enter the address for “${i.label}”.`);
-    if (i.kind === 'after' && !(new Date(times[i.name]).getTime() > Date.now())) problems.push(`“${i.label}” must be in the future.`);
-  }
   let amountWei = 0n;
+  let amountError: string | null = null;
   try {
     amountWei = amount ? parseUnits(amount, token.decimals) : 0n;
   } catch {
-    problems.push('Amount is not a number.');
+    amountError = 'Enter a number, like 25 or 0.5.';
   }
-  if (amountWei <= 0n) problems.push('Enter an amount.');
-  if (new TextEncoder().encode(title).length > 96) problems.push('Title is too long (96 bytes max).');
-  if (analysis?.errors.length) problems.push('Fix the policy errors first.');
-  if (circuit.s !== 'ready') problems.push('The policy circuit is not available onchain yet.');
+  const titleTooLong = new TextEncoder().encode(title).length > MAX_TITLE_BYTES;
+
+  // The first unmet requirement is shown under the button; field-level errors show inline.
+  const problems: string[] = [];
+  if (!isAddress(payee)) problems.push(`Add the ${payeeName.toLowerCase()}’s wallet address.`);
+  else if (wallet && getAddress(payee) === wallet.address) problems.push(`The ${payeeName.toLowerCase()} can’t be you.`);
+  if (needsArbiter && !isAddress(arbiter)) problems.push('Add the arbiter’s wallet address.');
+  for (const i of t.inputs) {
+    if (i.kind === 'approval' && i.role === 'custom' && !isAddress(customApprovers[i.name] ?? '')) problems.push(`Add the address for “${i.label}”.`);
+    if (i.kind === 'after' && !(new Date(times[i.name]).getTime() > Date.now())) problems.push(`“${i.label}” must be in the future.`);
+  }
+  if (amountError || amountWei <= 0n) problems.push('Enter how much to lock.');
+  if (titleTooLong) problems.push('Shorten the description.');
+  if (analysis?.errors.length) problems.push('Fix the rule first.');
+  if (circuit.s === 'missing') problems.push('Put the rule onchain first (one-time).');
+  else if (circuit.s === 'checking') problems.push('Checking the rule onchain…');
+  else if (circuit.s !== 'ready') problems.push('The rule isn’t available onchain.');
 
   const contractInputs = () =>
     t.inputs.map((i) =>
@@ -171,187 +210,334 @@ export function Create({ escrow }: { escrow: Address }) {
     }
   }
 
+  const who = (i: InputSpec): string =>
+    i.kind === 'after'
+      ? times[i.name] && new Date(times[i.name]).getTime() > 0
+        ? `${new Date(times[i.name]).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} (${relativeTime(new Date(times[i.name]).getTime() / 1000)})`
+        : 'pick a date'
+      : i.role === 'payer'
+        ? 'you sign'
+        : i.role === 'payee'
+          ? `${payeeName.toLowerCase()} signs`
+          : i.role === 'arbiter'
+            ? 'arbiter signs'
+            : isAddress(customApprovers[i.name] ?? '')
+              ? `${short(customApprovers[i.name])} signs`
+              : 'signer';
+  const detailFor = (name: string) => {
+    const i = t.inputs.find((x) => x.name === name);
+    return i ? who(i) : null;
+  };
+
+  const amountNum = Number(amount) || 0;
+  const payout = feeBps === null ? null : amountNum * (1 - feeBps / 10_000);
+
   // ---------------------------------------------------------------- render
   return (
     <div className="create">
-      <h1>New escrow</h1>
-      <p className="lead">Pick the rule that decides who gets paid. It runs as a TapeOut circuit on X Layer, so nobody can change it.</p>
+      <div className="page-head">
+        <p className="eyebrow">New escrow</p>
+        <h1>Lock a payment behind a rule</h1>
+        <p>You pay into the escrow now. The money leaves it only when the rule below says so, either to the other side or back to you.</p>
+      </div>
 
-      <section className="templates" aria-label="Policy templates">
-        {[...TEMPLATES, CUSTOM_TEMPLATE].map((tp) => (
-          <button key={tp.id} className={`template ${tp.id === template.id ? 'selected' : ''}`} onClick={() => pick(tp)} aria-pressed={tp.id === template.id}>
-            <strong>{tp.title}</strong>
-            <span className="muted small">{tp.audience}</span>
-          </button>
-        ))}
-      </section>
+      <div className="create-grid">
+        <div>
+          <section className="card step" aria-labelledby="s1">
+            <div className="step-title">
+              <span className="step-num">01</span>
+              <h2 id="s1">What kind of deal is it?</h2>
+            </div>
+            <div className="kinds">
+              {ALL_KINDS.map((k) => (
+                <button key={k.id} type="button" className="kind" onClick={() => pick(k)} aria-pressed={k.id === template.id}>
+                  <strong>{k.title}</strong>
+                  <span>{k.audience}</span>
+                </button>
+              ))}
+            </div>
+          </section>
 
-      <div className="grid2">
-        <section className="card">
-          <h2>{t.title}</h2>
-          <p className="muted">{t.summary}</p>
-
-          <label>
-            Title <span className="muted small">(shown to everyone involved)</span>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Landing page, milestone 1" />
-          </label>
-          <label>
-            Payee address
-            <input value={payee} onChange={(e) => setPayee(e.target.value.trim())} placeholder="0x…" spellCheck={false} />
-          </label>
-          {needsArbiter && (
-            <label>
-              Arbiter address <span className="muted small">(neutral third party for disputes)</span>
-              <input value={arbiter} onChange={(e) => setArbiter(e.target.value.trim())} placeholder="0x…" spellCheck={false} />
-            </label>
-          )}
-          {t.inputs.map((i) =>
-            i.kind === 'approval' && i.role === 'custom' ? (
-              <label key={i.name}>
-                {i.label.replace(/ approves$/, '')} address
+          <section className="card step" aria-labelledby="s2">
+            <div className="step-title">
+              <span className="step-num">02</span>
+              <h2 id="s2">Who, and how much</h2>
+            </div>
+            <Field label="What’s it for?" hint="Both sides see this." error={titleTooLong ? 'Too long. Keep it under about 90 characters.' : null}>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Landing page redesign, milestone 1" />
+            </Field>
+            <Field label={`${payeeName}’s wallet address`} hint={`Where the money goes when the ${payeeName.toLowerCase()} is paid.`} error={addressError(payee, wallet?.address)}>
+              <input
+                className="mono"
+                value={payee}
+                onChange={(e) => setPayee(e.target.value.trim())}
+                placeholder="0x…"
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={!!addressError(payee, wallet?.address)}
+              />
+            </Field>
+            {needsArbiter && (
+              <Field label="Arbiter’s wallet address" hint="A neutral person you both trust. They only act if there’s a disagreement." error={addressError(arbiter)}>
                 <input
-                  value={customApprovers[i.name] ?? ''}
-                  onChange={(e) => setCustomApprovers({ ...customApprovers, [i.name]: e.target.value.trim() })}
+                  className="mono"
+                  value={arbiter}
+                  onChange={(e) => setArbiter(e.target.value.trim())}
                   placeholder="0x…"
                   spellCheck={false}
+                  autoComplete="off"
+                  aria-invalid={!!addressError(arbiter)}
                 />
-              </label>
-            ) : i.kind === 'after' ? (
-              <label key={i.name}>
-                {i.label}
-                <input type="datetime-local" value={times[i.name] ?? ''} onChange={(e) => setTimes({ ...times, [i.name]: e.target.value })} />
-              </label>
-            ) : null,
-          )}
-          <div className="row">
-            <label className="grow">
-              Amount
-              <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.0" inputMode="decimal" />
-            </label>
-            <label>
-              Token
-              <select value={tokenIdx} onChange={(e) => setTokenIdx(Number(e.target.value))}>
-                {TOKENS.map((tk, k) => (
-                  <option key={tk.symbol} value={k}>
-                    {tk.symbol}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {template.id === 'custom' && <CustomEditor value={custom} onChange={(c) => { setCustom(c); setTimes((old) => ({ ...defaultTimes(c.inputs), ...old })); }} />}
-        </section>
-
-        <section className="card">
-          <h2>Policy circuit</h2>
-          <pre className="expr">
-            <span className="muted">release = </span>
-            {t.release}
-            {t.refund ? (
-              <>
-                {'\n'}
-                <span className="muted">refund  = </span>
-                {t.refund}
-              </>
-            ) : null}
-          </pre>
-          <ol className="inputs-legend">
-            {t.inputs.map((i, k) => (
-              <li key={i.name}>
-                <code>{i.name}</code> {i.label}{' '}
-                <span className="muted small">
-                  {i.kind === 'after' ? '(time)' : `(${i.role === 'payer' ? 'you' : i.role === 'custom' ? 'signer' : i.role})`} · bit {k}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {'error' in compiled && <p className="error">{compiled.error}</p>}
-          {policy && (
-            <p className="muted small">
-              {policy.gates.length} NAND gates · {policy.nIn} inputs · {policy.nOut} output{policy.nOut > 1 ? 's' : ''}
-            </p>
-          )}
-          {analysis?.errors.map((e) => (
-            <p key={e} className="error">
-              {e}
-            </p>
-          ))}
-          {analysis?.notes.map((n) => (
-            <p key={n} className="note">
-              {n}
-            </p>
-          ))}
-          {analysis?.rows && <TruthTable labels={t.inputs.map((i) => i.name)} rows={analysis.rows} />}
-
-          <div className="circuit-status">
-            {circuit.s === 'checking' && <Badge tone="muted">Looking up circuit onchain…</Badge>}
-            {circuit.s === 'ready' && (
-              <>
-                <Badge tone="ok">{circuit.source === 'fixed' ? 'Reusing ecosystem circuit' : circuit.source === 'taped' ? 'Taped out' : 'Already taped out'}</Badge>{' '}
-                <span className="small">
-                  processor <Addr a={circuit.ref.processor} /> · circuit #{circuit.ref.id.toString()}
-                  {circuit.source === 'fixed' && t.fixedCircuit && <> · {t.fixedCircuit.credit}, verified equal to this policy</>}
-                </span>
-              </>
+              </Field>
             )}
-            {circuit.s === 'mismatch' && <p className="error">The pinned circuit does not implement this policy.</p>}
-            {circuit.s === 'error' && <p className="error">{circuit.message}</p>}
-            {circuit.s === 'missing' && (
-              <div>
-                <Badge tone="warn">Not taped out yet</Badge>
-                <p className="small">
-                  Taping out {NET.transistors ? `mints ${policy?.gates.length} NAND transistors and ` : ''}stores the circuit onchain once; after that, anyone using
-                  this exact policy reuses it for free.
-                </p>
-                {!wallet ? (
-                  <button className="btn secondary" onClick={connect}>
-                    Connect wallet to tape out
-                  </button>
-                ) : quote ? (
-                  <>
-                    <p className="small">
-                      Cost:{' '}
-                      {quote.transistorCost && (
-                        <>
-                          {formatUnits(quote.transistorCost.bemCost, 8)} BEM (you have {formatUnits(quote.transistorCost.bemBalance, 8)}) +{' '}
-                        </>
-                      )}
-                      {formatUnits(quote.okbFee, 18)} OKB fee, on processor <Addr a={quote.processor} />.
-                    </p>
-                    <ActionButton run={tapeOut} disabled={!canAffordTapeOut(quote) || !!analysis?.errors.length}>
-                      {step ? TAPEOUT_STEP_LABEL[step] : 'Tape out policy circuit'}
-                    </ActionButton>
-                    {!canAffordTapeOut(quote) && (
-                      <p className="error small">{quote.transistorCost ? 'You need BEM to mint transistors, plus OKB for the fee.' : 'You need OKB for the fee.'}</p>
-                    )}
-                  </>
-                ) : (
-                  <Badge tone="muted">Quoting…</Badge>
+            {t.inputs.map((i) =>
+              i.kind === 'approval' && i.role === 'custom' ? (
+                <Field key={i.name} label={`${i.label.replace(/ approves$/, '')}’s wallet address`} error={addressError(customApprovers[i.name] ?? '')}>
+                  <input
+                    className="mono"
+                    value={customApprovers[i.name] ?? ''}
+                    onChange={(e) => setCustomApprovers({ ...customApprovers, [i.name]: e.target.value.trim() })}
+                    placeholder="0x…"
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-invalid={!!addressError(customApprovers[i.name] ?? '')}
+                  />
+                </Field>
+              ) : null,
+            )}
+            {t.inputs.some((i) => i.kind === 'after') && (
+              <div className="cols2">
+                {t.inputs.map((i) =>
+                  i.kind === 'after' ? (
+                    <Field
+                      key={i.name}
+                      label={i.label}
+                      error={times[i.name] && !(new Date(times[i.name]).getTime() > Date.now()) ? 'Pick a time in the future.' : null}
+                      hint={times[i.name] ? relativeTime(new Date(times[i.name]).getTime() / 1000) : undefined}
+                    >
+                      <input type="datetime-local" value={times[i.name] ?? ''} onChange={(e) => setTimes({ ...times, [i.name]: e.target.value })} />
+                    </Field>
+                  ) : null,
                 )}
               </div>
             )}
-          </div>
-        </section>
-      </div>
+            <Field label="Amount to lock" error={amountError}>
+              <div className="amount-input">
+                <input value={amount} onChange={(e) => setAmount(e.target.value.replace(',', '.'))} placeholder="0.00" inputMode="decimal" aria-label="Amount" />
+                <div className="seg" role="group" aria-label="Token">
+                  {TOKENS.map((tk, k) => (
+                    <button key={tk.symbol} type="button" aria-pressed={k === tokenIdx} onClick={() => setTokenIdx(k)}>
+                      {tk.symbol}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </Field>
+          </section>
 
-      <section className="card submit">
-        {problems.length > 0 && (
-          <ul className="problems">
-            {problems.map((p) => (
-              <li key={p}>{p}</li>
+          <section className="card step" aria-labelledby="s3">
+            <div className="step-title">
+              <span className="step-num">03</span>
+              <h2 id="s3">The rule</h2>
+            </div>
+            {template.id === 'custom' && <CustomEditor value={custom} onChange={(c) => { setCustom(c); setTimes((old) => ({ ...defaultTimes(c.inputs), ...old })); }} />}
+            {'error' in compiled && <p className="notice bad">{compiled.error}</p>}
+            {releaseRule && <Rule verb={`Pays the ${payeeName.toLowerCase()}`} tone="release" condition={releaseRule} inputs={t.inputs} detail={detailFor} />}
+            {refundRule ? (
+              <Rule verb={`Refunds the ${payerName.toLowerCase()}`} tone="refund" condition={refundRule} inputs={t.inputs} detail={detailFor} />
+            ) : (
+              <p className="muted small">
+                No automatic refund. The {payeeName.toLowerCase()} can always send the money back, and you can always release it early.
+              </p>
+            )}
+            {refundRule && <p className="muted small">If both happen, paying the {payeeName.toLowerCase()} wins.</p>}
+            {analysis?.errors.map((e) => (
+              <p key={e} className="notice bad">
+                {e}
+              </p>
             ))}
-          </ul>
-        )}
-        {!wallet ? (
-          <button className="btn primary" onClick={connect}>
-            Connect wallet
-          </button>
-        ) : (
-          <ActionButton run={create} disabled={problems.length > 0}>
-            Lock {amount || '0'} {token.symbol} in escrow
+
+            <details className="more">
+              <summary>
+                <Icon name="chip" /> Under the hood: the TapeOut circuit
+              </summary>
+              <div className="more-body">
+                <p className="small muted">
+                  The rule is compiled to NAND gates and stored as a TapeOut circuit on X Layer. The escrow pins the circuit’s exact bytes, and
+                  settlement runs it onchain, so the rule can’t be changed after you lock the money.
+                </p>
+                <pre className="code">
+                  <span className="muted">release = </span>
+                  {t.release}
+                  {t.refund ? (
+                    <>
+                      {'\n'}
+                      <span className="muted">refund  = </span>
+                      {t.refund}
+                    </>
+                  ) : null}
+                </pre>
+                {policy && (
+                  <div className="specs">
+                    <span>{policy.gates.length} NAND gates</span>
+                    <span>{policy.nIn} inputs</span>
+                    <span>
+                      {policy.nOut} output{policy.nOut > 1 ? 's' : ''}
+                    </span>
+                    {circuit.s === 'ready' && (
+                      <span>
+                        circuit #{circuit.ref.id.toString()} on <Addr a={circuit.ref.processor} />
+                      </span>
+                    )}
+                  </div>
+                )}
+                {circuit.s === 'ready' && circuit.source === 'fixed' && t.fixedCircuit && (
+                  <p className="small">Reuses {t.fixedCircuit.credit}. Checked to behave exactly like this rule.</p>
+                )}
+                {analysis?.notes.map((n) => (
+                  <p key={n} className="small muted">
+                    {n}
+                  </p>
+                ))}
+                {analysis?.rows && <TruthTable labels={t.inputs.map((i) => i.name)} rows={analysis.rows} />}
+              </div>
+            </details>
+          </section>
+        </div>
+
+        <aside className="card summary" aria-label="Summary">
+          <div className="summary-block">
+            <p className="eyebrow">You lock</p>
+            <div className={`summary-amount${amountNum > 0 ? '' : ' placeholder'}`}>
+              {amountNum > 0 ? amountNum.toLocaleString(undefined, { maximumFractionDigits: 6 }) : '0.00'} {token.symbol}
+            </div>
+            <div className="flow">
+              <span>{wallet ? short(wallet.address) : 'You'}</span>
+              <Icon name="arrow" />
+              <span>escrow</span>
+              <Icon name="arrow" />
+              <span>{isAddress(payee) ? short(payee) : payeeName}</span>
+            </div>
+          </div>
+          <div className="summary-block">
+            <dl className="kv">
+              <dt>Deal</dt>
+              <dd>{t.title}</dd>
+              <dt>{payeeName} receives</dt>
+              <dd className="mono">
+                {payout === null || amountNum <= 0 ? '–' : `${payout.toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token.symbol}`}
+              </dd>
+              <dt>Fee</dt>
+              <dd>{feeBps === null ? '–' : `${feeBps / 100}% on payout, free on refund`}</dd>
+              <dt>Network</dt>
+              <dd>{NET.label}</dd>
+            </dl>
+          </div>
+          <div className="summary-block">
+            <CircuitStatus circuit={circuit} quote={quote} wallet={!!wallet} connect={connect} step={step} tapeOut={tapeOut} blocked={!!analysis?.errors.length} />
+          </div>
+          <div className="summary-block">
+            {!wallet ? (
+              <button className="btn primary big" style={{ width: '100%' }} onClick={connect}>
+                Connect wallet to continue
+              </button>
+            ) : (
+              <ActionButton run={create} disabled={problems.length > 0} block>
+                <Icon name="lock" /> Lock {amountNum > 0 ? `${amountNum.toLocaleString(undefined, { maximumFractionDigits: 6 })} ` : ''}
+                {token.symbol}
+              </ActionButton>
+            )}
+            {wallet && problems.length > 0 && <p className="hint">{problems[0]}</p>}
+            {wallet && problems.length === 0 && <p className="hint muted">Your wallet will ask you to confirm{token.address ? ' twice (allow, then lock)' : ''}.</p>}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function CircuitStatus({
+  circuit,
+  quote,
+  wallet,
+  connect,
+  step,
+  tapeOut,
+  blocked,
+}: {
+  circuit: CircuitState;
+  quote: TapeOutQuote | null;
+  wallet: boolean;
+  connect: () => void;
+  step: TapeOutStep | null;
+  tapeOut: () => Promise<void>;
+  blocked: boolean;
+}) {
+  if (circuit.s === 'idle') return <p className="small muted">Write a rule to continue.</p>;
+  if (circuit.s === 'checking')
+    return (
+      <div className="circuit-line muted">
+        <span className="spinner" aria-hidden /> Checking the rule onchain…
+      </div>
+    );
+  if (circuit.s === 'error') return <p className="notice bad">Couldn’t check the rule onchain: {circuit.message}</p>;
+  if (circuit.s === 'mismatch') return <p className="notice bad">The pinned circuit doesn’t match this rule. Pick another deal type.</p>;
+  if (circuit.s === 'ready')
+    return (
+      <div className="circuit-line">
+        <Icon name="chip" />
+        <span>
+          <strong>Rule is onchain.</strong>{' '}
+          <span className="muted">
+            Circuit{' '}
+            <a href={`${EXPLORER}/address/${circuit.ref.processor}`} target="_blank" rel="noreferrer">
+              #{circuit.ref.id.toString()}
+            </a>
+            {circuit.source === 'fixed' ? ', a community circuit' : circuit.source === 'taped' ? ', just put onchain by you' : ''}.
+          </span>
+        </span>
+      </div>
+    );
+  // missing: first use of this exact rule
+  return (
+    <div>
+      <div className="circuit-line" style={{ marginBottom: '0.7rem' }}>
+        <Icon name="chip" />
+        <span>
+          <strong>New rule.</strong>{' '}
+          <span className="muted">
+            It needs to be put onchain once. After that, anyone using the same rule reuses it for free.
+          </span>
+        </span>
+      </div>
+      {!wallet ? (
+        <button className="btn secondary" onClick={connect}>
+          Connect wallet to see the cost
+        </button>
+      ) : !quote ? (
+        <div className="circuit-line muted">
+          <span className="spinner" aria-hidden /> Working out the cost…
+        </div>
+      ) : (
+        <>
+          <p className="small">
+            One-time cost:{' '}
+            {quote.transistorCost && <strong className="mono">{formatUnits(quote.transistorCost.bemCost, 8)} BEM</strong>}
+            {quote.transistorCost && ' + '}
+            <strong className="mono">{formatUnits(quote.okbFee, 18)} OKB</strong>
+          </p>
+          <ActionButton run={tapeOut} kind="secondary" disabled={!canAffordTapeOut(quote) || blocked} pendingLabel={step ? TAPEOUT_STEP_LABEL[step] : undefined} block>
+            Put rule onchain
           </ActionButton>
-        )}
-      </section>
+          {!canAffordTapeOut(quote) && (
+            <p className="field-error">
+              {quote.transistorCost
+                ? `You have ${formatUnits(quote.transistorCost.bemBalance, 8)} BEM and ${formatUnits(quote.okbBalance, 18).slice(0, 8)} OKB, which isn’t enough.`
+                : 'You need a little more OKB for the fee.'}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -360,54 +546,57 @@ function CustomEditor({ value, onChange }: { value: Template; onChange: (t: Temp
   const set = (patch: Partial<Template>) => onChange({ ...value, ...patch });
   const setInput = (k: number, next: InputSpec) => set({ inputs: value.inputs.map((x, j) => (j === k ? next : x)) });
   return (
-    <div className="custom">
-      <h3>Inputs</h3>
-      {value.inputs.map((i, k) => (
-        <div className="row custom-input" key={k}>
-          <input aria-label="name" value={i.name} onChange={(e) => setInput(k, { ...i, name: e.target.value })} className="mono narrow" />
-          <input aria-label="label" value={i.label} onChange={(e) => setInput(k, { ...i, label: e.target.value })} className="grow" />
-          <select
-            aria-label="kind"
-            value={i.kind === 'after' ? 'after' : i.role}
-            onChange={(e) =>
-              setInput(
-                k,
-                e.target.value === 'after'
-                  ? { name: i.name, label: i.label, kind: 'after', defaultDays: 7 }
-                  : { name: i.name, label: i.label, kind: 'approval', role: e.target.value as Role },
-              )
-            }
-          >
-            <option value="payer">payer approves</option>
-            <option value="payee">payee approves</option>
-            <option value="arbiter">arbiter approves</option>
-            <option value="custom">other signer</option>
-            <option value="after">time passes</option>
-          </select>
-          <button className="link" onClick={() => set({ inputs: value.inputs.filter((_, j) => j !== k) })} aria-label={`remove ${i.name}`}>
-            ✕
-          </button>
-        </div>
-      ))}
+    <div className="custom" style={{ marginBottom: '1.2rem' }}>
+      <p className="small muted">
+        List the things that can happen, give each a short code name, then write when the money moves using those names with{' '}
+        <code>and</code>, <code>or</code>, <code>not</code> and <code>atleast(2, a, b, c)</code>.
+      </p>
+      <div className="custom-inputs">
+        {value.inputs.map((i, k) => (
+          <div className="custom-input" key={k}>
+            <input aria-label="Code name" value={i.name} onChange={(e) => setInput(k, { ...i, name: e.target.value })} className="mono" />
+            <input aria-label="What happens" value={i.label} onChange={(e) => setInput(k, { ...i, label: e.target.value })} />
+            <select
+              aria-label="How it happens"
+              value={i.kind === 'after' ? 'after' : i.role}
+              onChange={(e) =>
+                setInput(
+                  k,
+                  e.target.value === 'after'
+                    ? { name: i.name, label: i.label, kind: 'after', defaultDays: 7 }
+                    : { name: i.name, label: i.label, kind: 'approval', role: e.target.value as Role },
+                )
+              }
+            >
+              <option value="payer">you sign</option>
+              <option value="payee">payee signs</option>
+              <option value="arbiter">arbiter signs</option>
+              <option value="custom">someone else signs</option>
+              <option value="after">a date passes</option>
+            </select>
+            <button type="button" className="icon-btn" onClick={() => set({ inputs: value.inputs.filter((_, j) => j !== k) })} aria-label={`Remove ${i.name}`}>
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
       {value.inputs.length < 32 && (
         <button
+          type="button"
           className="link"
-          onClick={() => set({ inputs: [...value.inputs, { name: `in${value.inputs.length}`, label: 'New signal', kind: 'approval', role: 'payer' }] })}
+          onClick={() => set({ inputs: [...value.inputs, { name: `event${value.inputs.length + 1}`, label: 'Something happens', kind: 'approval', role: 'payer' }] })}
         >
-          + add input
+          + Add something that can happen
         </button>
       )}
-      <label>
-        Release when
-        <input className="mono" value={value.release} onChange={(e) => set({ release: e.target.value })} spellCheck={false} />
-      </label>
-      <label>
-        Refund when <span className="muted small">(optional)</span>
-        <input className="mono" value={value.refund ?? ''} onChange={(e) => set({ refund: e.target.value })} spellCheck={false} />
-      </label>
-      <p className="muted small">
-        Operators: <code>&amp;</code> <code>|</code> <code>^</code> <code>!</code> <code>( )</code> <code>atleast(k, a, b, …)</code>. Release wins if both fire.
-      </p>
+      <div style={{ marginTop: '1rem' }}>
+        <Field label="Pay the payee when">
+          <input className="mono" value={value.release} onChange={(e) => set({ release: e.target.value })} spellCheck={false} />
+        </Field>
+        <Field label="Refund you when" hint="Optional.">
+          <input className="mono" value={value.refund ?? ''} onChange={(e) => set({ refund: e.target.value })} spellCheck={false} />
+        </Field>
+      </div>
     </div>
   );
 }

@@ -15,9 +15,12 @@
     "typecheck": "tsc -b",
     "export:templates": "tsx scripts/export-templates.ts",
     "check:templates": "tsx scripts/export-templates.ts --check",
-    "verify:mainnet": "tsx scripts/verify-mainnet.ts"
+    "verify:mainnet": "tsx scripts/verify-mainnet.ts",
+    "deweb": "tsx scripts/deweb.ts"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "viem": "^2.58.4"

@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keccak256, type Address } from 'viem';
+import { EXPLORER } from '../config';
 import { escrowAbi } from '../lib/abi/escrow.generated';
-import { compilePolicy, packBits, simulate } from '../lib/circuit';
-import { readEscrow, type EscrowView } from '../lib/escrow';
+import { compilePolicy, simulate } from '../lib/circuit';
+import { describeRule, negatedInputs } from '../lib/describe';
+import { readEscrow, type EscrowInput, type EscrowView } from '../lib/escrow';
 import { analyzePolicy, loadCircuit, type PolicyRow } from '../lib/policy';
-import { CUSTOM_TEMPLATE, TEMPLATES, type Template } from '../lib/templates';
+import { CUSTOM_TEMPLATE, TEMPLATES, type InputSpec, type Template } from '../lib/templates';
 import { confirm, errorMessage, publicClient, useWallet } from '../lib/wallet';
+import { Rule } from '../components/Rule';
 import { TruthTable } from '../components/TruthTable';
-import { ActionButton, Addr, Amount, Badge, Bit, relativeTime } from '../components/ui';
+import { ActionButton, Addr, Amount, Badge, duration, Icon, relativeTime } from '../components/ui';
+import { StatusBadge } from './Home';
 
 /** Recover human labels by matching the pinned netlist against the known templates. */
 function matchTemplate(e: EscrowView): Template | null {
@@ -28,13 +32,25 @@ function matchTemplate(e: EscrowView): Template | null {
 }
 
 type Verification = { pinnedMatches: boolean; local: { release: boolean; refund: boolean }; rows: PolicyRow[] | null };
+type Write = 'approve' | 'revoke' | 'settle' | 'releaseVoluntarily' | 'refundVoluntarily';
+
+/** Re-render every `ms` so countdowns stay current between chain reads. */
+function useNow(ms: number) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now() / 1000), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
 
 export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
-  const { wallet } = useWallet();
+  const { wallet, connect } = useWallet();
   const [view, setView] = useState<EscrowView | null | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [claimable, setClaimable] = useState(0n);
   const [verify, setVerify] = useState<Verification | { error: string } | null>(null);
+  const now = useNow(30_000);
 
   const reload = useCallback(async () => {
     try {
@@ -47,7 +63,7 @@ export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
 
   useEffect(() => {
     reload();
-    const timer = setInterval(reload, 15_000); // time inputs flip without any transaction
+    const timer = setInterval(reload, 15_000); // deadlines flip without any transaction
     return () => clearInterval(timer);
   }, [reload]);
 
@@ -64,20 +80,59 @@ export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
 
   const template = useMemo(() => (view ? matchTemplate(view) : null), [view]);
 
-  if (loadError) return <p className="error">Could not load escrow: {loadError}</p>;
-  if (view === undefined) return <p className="muted">Loading escrow #{id.toString()}…</p>;
-  if (view === null) return <p>Escrow #{id.toString()} does not exist.</p>;
+  if (loadError)
+    return (
+      <div className="not-found">
+        <h1>Couldn’t load this escrow</h1>
+        <p className="notice bad">{loadError}</p>
+        <button className="btn secondary" onClick={reload}>
+          Try again
+        </button>
+      </div>
+    );
+  if (view === undefined)
+    return (
+      <div aria-busy>
+        <p className="eyebrow">Escrow #{id.toString()}</p>
+        <div className="list">
+          <div className="skeleton" />
+          <div className="skeleton" />
+          <div className="skeleton" />
+        </div>
+      </div>
+    );
+  if (view === null)
+    return (
+      <div className="not-found">
+        <h1>Escrow #{id.toString()} doesn’t exist</h1>
+        <p className="muted">
+          Check the link, or <a href="#/">go to your escrows</a>.
+        </p>
+      </div>
+    );
 
   const e = view;
   const me = wallet?.address.toLowerCase();
   const isPayer = me === e.payer.toLowerCase();
   const isPayee = me === e.payee.toLowerCase();
   const open = e.status === 'Open';
-  const labels = e.inputs.map((_, k) => template?.inputs[k]?.label ?? `Input ${k}`);
-  const names = e.inputs.map((_, k) => template?.inputs[k]?.name ?? `in${k}`);
+  const parties = template?.parties ?? { payer: 'Payer', payee: 'Payee' };
+  const specs: InputSpec[] = e.inputs.map(
+    (inp, k) =>
+      template?.inputs[k] ??
+      (inp.kind === 'after'
+        ? { name: `in${k}`, label: `Deadline ${k + 1}`, kind: 'after', defaultDays: 0 }
+        : { name: `in${k}`, label: `Approval ${k + 1}`, kind: 'approval', role: 'custom' }),
+  );
+  const isOn = (k: number) => ((e.bits >> k) & 1) === 1;
+  const state = Object.fromEntries(specs.map((s, k) => [s.name, isOn(k)]));
+  const releaseRule = template ? describeRule(template.release) : null;
+  const refundRule = template ? describeRule(template.refund) : null;
+  // Signing these holds the payout back (a dispute, say), so they are never the prominent action.
+  const blocking = negatedInputs(releaseRule);
   const base = wallet ? ({ account: wallet.address, chain: wallet.client.chain } as const) : null;
 
-  const write = async (functionName: 'approve' | 'revoke' | 'settle' | 'releaseVoluntarily' | 'refundVoluntarily', k?: number) => {
+  const write = async (functionName: Write, k?: number) => {
     if (!wallet || !base) throw new Error('Connect a wallet first');
     const hash =
       functionName === 'approve' || functionName === 'revoke'
@@ -91,131 +146,138 @@ export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
     setVerify(null);
     try {
       const { def, netlist, resolve } = await loadCircuit({ processor: e.processor, id: e.circuitId });
-      const bits = e.inputs.map((_, k) => ((e.bits >> k) & 1) === 1);
+      const bits = e.inputs.map((_, k) => isOn(k));
       const out = simulate(def, bits, resolve);
       const local = { release: out[0], refund: def.nOut === 2 && out[1] && !out[0] };
-      setVerify({ pinnedMatches: keccak256(netlist) === e.netlistHash, local, rows: analyzePolicy(def, labels).rows });
+      setVerify({ pinnedMatches: keccak256(netlist) === e.netlistHash, local, rows: analyzePolicy(def, specs.map((s) => s.label)).rows });
     } catch (err) {
       setVerify({ error: errorMessage(err) });
     }
   }
 
-  const outcome = e.outcome;
+  const detail = (name: string) => {
+    const k = specs.findIndex((s) => s.name === name);
+    return k < 0 ? null : <InputWho input={e.inputs[k]} you={wallet?.address} now={now} />;
+  };
+
   return (
     <div className="escrow">
-      <div className="escrow-head">
+      <header className="escrow-head">
         <div>
-          <p className="muted small">Escrow #{e.id.toString()} · created {relativeTime(e.createdAt)}</p>
+          <p className="eyebrow">
+            Escrow #{e.id.toString()} · {template?.title ?? 'Custom rule'} · opened {relativeTime(e.createdAt)}
+          </p>
           <h1>{e.title || 'Untitled escrow'}</h1>
-          {template && <p className="muted">{template.title}</p>}
-        </div>
-        <div className="escrow-amount">
-          <Amount value={e.amount} token={e.token} />
-          <Badge tone={e.status === 'Open' ? 'info' : e.status === 'Released' ? 'ok' : 'warn'}>{e.status}</Badge>
-        </div>
-      </div>
-
-      <div className="grid2">
-        <section className="card">
-          <h2>Parties</h2>
-          <dl className="parties">
-            <dt>Payer</dt>
-            <dd>
+          <div className="parties-line">
+            <span>
+              <span className="party-role">{parties.payer}</span>
               <Addr a={e.payer} you={wallet?.address} />
-            </dd>
-            <dt>Payee</dt>
-            <dd>
+            </span>
+            <Icon name="arrow" />
+            <span>
+              <span className="party-role">{parties.payee}</span>
               <Addr a={e.payee} you={wallet?.address} />
-            </dd>
-            <dt>Fee</dt>
-            <dd>{e.feeBps / 100}% on release · refunds are free</dd>
-          </dl>
+            </span>
+          </div>
+        </div>
+        <div className="big-amount">
+          <Amount value={e.amount} token={e.token} />
+          <StatusBadge e={e} />
+        </div>
+      </header>
 
-          <h2>Signals</h2>
-          <ul className="signals">
-            {e.inputs.map((inp, k) => {
-              const on = ((e.bits >> k) & 1) === 1;
-              const mine = inp.kind === 'approval' && inp.approver.toLowerCase() === me;
-              return (
-                <li key={k} className={on ? 'on' : ''}>
-                  <Bit on={on} />
-                  <div className="grow">
-                    <div>{labels[k]}</div>
-                    <div className="muted small">
-                      {inp.kind === 'approval' ? (
-                        <>
-                          signed by <Addr a={inp.approver} you={wallet?.address} />
-                        </>
-                      ) : (
-                        <>
-                          {new Date(inp.at * 1000).toLocaleString()} ({relativeTime(inp.at)})
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {open && mine && (
-                    <ActionButton kind={on ? 'secondary' : 'primary'} run={() => write(on ? 'revoke' : 'approve', k)}>
-                      {on ? 'Withdraw' : 'Sign'}
-                    </ActionButton>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+      <div className="escrow-grid">
+        <div>
+          <NextStep e={e} specs={specs} blocking={blocking} parties={parties} me={me} connected={!!wallet} connect={connect} write={write} now={now} />
 
-        <section className="card">
-          <h2>Settlement</h2>
-          {!open && <p>This escrow was {e.status.toLowerCase()}.</p>}
-          {open && outcome && 'error' in outcome && <p className="error">Circuit cannot be evaluated: {outcome.error}</p>}
-          {open && outcome && !('error' in outcome) && (
-            <>
-              <p className="outcome">
-                If settled now:{' '}
-                {outcome.release ? (
-                  <Badge tone="ok">Release to payee</Badge>
-                ) : outcome.refund ? (
-                  <Badge tone="warn">Refund to payer</Badge>
-                ) : (
-                  <Badge tone="muted">Nothing yet, waiting for signals</Badge>
-                )}
-              </p>
-              <p className="muted small">
-                Anyone can trigger settlement. The contract feeds the signals above into circuit #{e.circuitId.toString()} on
-                processor <Addr a={e.processor} /> and pays out according to its outputs.
-              </p>
-              <ActionButton run={() => write('settle')} disabled={!wallet || !(outcome.release || outcome.refund)}>
-                Settle now
-              </ActionButton>
-            </>
+          {(releaseRule || refundRule) && (
+            <section className="card" style={{ marginBottom: '1.5rem' }}>
+              <h2 style={{ marginBottom: '1rem' }}>The rule</h2>
+              {releaseRule && (
+                <Rule verb={`Pays the ${parties.payee.toLowerCase()}`} tone="release" condition={releaseRule} inputs={specs} state={open ? state : undefined} detail={detail} />
+              )}
+              {refundRule && (
+                <Rule verb={`Refunds the ${parties.payer.toLowerCase()}`} tone="refund" condition={refundRule} inputs={specs} state={open ? state : undefined} detail={detail} />
+              )}
+              {!refundRule && <p className="muted small">No automatic refund. The {parties.payee.toLowerCase()} can always send the money back.</p>}
+            </section>
           )}
 
+          <section className="card">
+            <h2>Approvals and deadlines</h2>
+            <ul className="signals">
+              {e.inputs.map((inp, k) => {
+                const on = isOn(k);
+                const mine = inp.kind === 'approval' && inp.approver.toLowerCase() === me;
+                return (
+                  <li key={k} className={on ? 'on' : ''}>
+                    <span className="signal-state" aria-label={on ? 'done' : 'not yet'}>
+                      {on ? <Icon name="check" size={14} /> : inp.kind === 'after' ? <Icon name="clock" size={14} /> : null}
+                    </span>
+                    <div>
+                      <div className="signal-label">{specs[k].label}</div>
+                      <div className="muted small">
+                        <InputWho input={inp} you={wallet?.address} now={now} />
+                      </div>
+                    </div>
+                    {open && mine && (
+                      <ActionButton kind={on || blocking.has(specs[k].name) ? 'secondary' : 'primary'} run={() => write(on ? 'revoke' : 'approve', k)}>
+                        {on ? 'Undo' : 'Sign'}
+                      </ActionButton>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        </div>
+
+        <aside className="side">
+          <section className="card">
+            <h2>Details</h2>
+            <dl className="kv">
+              <dt>Locked</dt>
+              <dd>
+                <Amount value={e.amount} token={e.token} />
+              </dd>
+              <dt>Fee</dt>
+              <dd>{e.feeBps / 100}% on payout, refunds free</dd>
+              <dt>Opened</dt>
+              <dd>{new Date(e.createdAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}</dd>
+              <dt>Contract</dt>
+              <dd>
+                <Addr a={escrow} />
+              </dd>
+            </dl>
+          </section>
+
           {open && (isPayer || isPayee) && (
-            <div className="voluntary">
-              <h3>Voluntary exit</h3>
+            <section className="card">
+              <h2>Settle it between you</h2>
               {isPayer && (
                 <>
-                  <p className="muted small">You can always release early; this only helps the payee.</p>
+                  <p className="small muted">Happy already? You can pay the {parties.payee.toLowerCase()} right now, whatever the rule says.</p>
                   <ActionButton kind="secondary" run={() => write('releaseVoluntarily')}>
-                    Release to payee now
+                    Pay the {parties.payee.toLowerCase()} now
                   </ActionButton>
                 </>
               )}
               {isPayee && (
                 <>
-                  <p className="muted small">You can always return the funds; this only helps the payer.</p>
+                  <p className="small muted">You can return the money to the {parties.payer.toLowerCase()} at any time.</p>
                   <ActionButton kind="danger" run={() => write('refundVoluntarily')}>
-                    Refund the payer
+                    Refund the {parties.payer.toLowerCase()}
                   </ActionButton>
                 </>
               )}
-            </div>
+            </section>
           )}
 
           {claimable > 0n && wallet && (
-            <div className="claim">
-              <p>
-                <Amount value={claimable} token={e.token} /> could not be pushed to you and is waiting.
+            <section className="card">
+              <h2>Money waiting for you</h2>
+              <p className="small">
+                <Amount value={claimable} token={e.token} /> couldn’t be sent to your wallet automatically.
               </p>
               <ActionButton
                 run={async () => {
@@ -223,39 +285,189 @@ export function EscrowPage({ escrow, id }: { escrow: Address; id: bigint }) {
                   setClaimable(0n);
                 }}
               >
-                Claim
+                Withdraw
               </ActionButton>
-            </div>
+            </section>
           )}
 
-          <h3>Verify the circuit yourself</h3>
-          <p className="muted small">
-            Pinned netlist hash <code className="hash">{e.netlistHash}</code>
-          </p>
-          <ActionButton kind="secondary" run={runVerification}>
-            Fetch netlist &amp; simulate locally
-          </ActionButton>
-          {verify && 'error' in verify && <p className="error">{verify.error}</p>}
-          {verify && !('error' in verify) && (
-            <div className="verify">
-              <p>
-                {verify.pinnedMatches ? <Badge tone="ok">Netlist matches pinned hash</Badge> : <Badge tone="bad">Netlist changed since creation</Badge>}{' '}
-                {outcome && !('error' in outcome) && (
-                  <>
-                    {verify.local.release === outcome.release && verify.local.refund === outcome.refund ? (
-                      <Badge tone="ok">Local simulation agrees with onchain eval</Badge>
-                    ) : (
-                      <Badge tone="bad">Local simulation disagrees with onchain eval</Badge>
-                    )}
-                  </>
+          <section className="card">
+            <h2>
+              <Icon name="shield" /> Check it yourself
+            </h2>
+            <p className="small muted">
+              Download the circuit this escrow was locked with and run it in your browser. Nothing is sent anywhere.
+            </p>
+            <ActionButton kind="secondary" run={runVerification} pendingLabel="Running the circuit…">
+              Run the check
+            </ActionButton>
+            {verify && 'error' in verify && <p className="error">{verify.error}</p>}
+            {verify && !('error' in verify) && (
+              <div className="verify-result">
+                {verify.pinnedMatches ? <Badge tone="ok">Circuit is the one locked in</Badge> : <Badge tone="bad">Circuit changed since locking</Badge>}
+                {e.outcome &&
+                  !('error' in e.outcome) &&
+                  (verify.local.release === e.outcome.release && verify.local.refund === e.outcome.refund ? (
+                    <Badge tone="ok">Your result matches the chain</Badge>
+                  ) : (
+                    <Badge tone="bad">Your result differs from the chain</Badge>
+                  ))}
+              </div>
+            )}
+            <details className="more">
+              <summary>Technical details</summary>
+              <div className="more-body">
+                <dl className="kv small">
+                  <dt>Circuit</dt>
+                  <dd>
+                    <a href={`${EXPLORER}/address/${e.processor}`} target="_blank" rel="noreferrer">
+                      #{e.circuitId.toString()}
+                    </a>{' '}
+                    on <Addr a={e.processor} />
+                  </dd>
+                  <dt>Inputs now</dt>
+                  <dd className="mono">{e.bits.toString(2).padStart(e.nIn, '0')}</dd>
+                </dl>
+                <p className="small muted" style={{ marginTop: '0.8rem' }}>
+                  Pinned netlist hash
+                </p>
+                <code className="small" style={{ overflowWrap: 'anywhere' }}>
+                  {e.netlistHash}
+                </code>
+                {verify && !('error' in verify) && verify.rows && (
+                  <TruthTable labels={specs.map((s) => s.name)} rows={verify.rows} current={e.bits} />
                 )}
-              </p>
-              <p className="muted small">Current input bits {packBits(e.inputs.map((_, k) => ((e.bits >> k) & 1) === 1))} (LSB = first signal)</p>
-              {verify.rows && <TruthTable labels={names} rows={verify.rows} current={e.bits} />}
-            </div>
-          )}
-        </section>
+              </div>
+            </details>
+          </section>
+        </aside>
       </div>
     </div>
   );
 }
+
+function InputWho({ input, you, now }: { input: EscrowInput; you?: Address | null; now: number }) {
+  if (input.kind === 'after') {
+    const when = new Date(input.at * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return <>{input.at > now ? `${when} · in ${duration(input.at - now)}` : `${when} · passed`}</>;
+  }
+  return (
+    <>
+      signed by <Addr a={input.approver} you={you} />
+    </>
+  );
+}
+
+function NextStep({
+  e,
+  specs,
+  blocking,
+  parties,
+  me,
+  connected,
+  connect,
+  write,
+  now,
+}: {
+  e: EscrowView;
+  specs: InputSpec[];
+  blocking: Set<string>;
+  parties: { payer: string; payee: string };
+  me?: string;
+  connected: boolean;
+  connect: () => void;
+  write: (f: Write, k?: number) => Promise<void>;
+  now: number;
+}) {
+  const payee = parties.payee.toLowerCase();
+  const payer = parties.payer.toLowerCase();
+  if (e.status === 'Released')
+    return (
+      <section className="next done">
+        <h2>Paid out</h2>
+        <p>
+          The money went to the {payee}. This escrow is closed.
+        </p>
+      </section>
+    );
+  if (e.status === 'Refunded')
+    return (
+      <section className="next done">
+        <h2>Refunded</h2>
+        <p>The money went back to the {payer}. This escrow is closed.</p>
+      </section>
+    );
+  const o = e.outcome;
+  if (o && 'error' in o)
+    return (
+      <section className="next">
+        <h2>The rule can’t be run right now</h2>
+        <p className="notice bad">{o.error}</p>
+      </section>
+    );
+  if (o?.release || o?.refund)
+    return (
+      <section className={`next ${o.release ? 'go' : 'back'}`}>
+        <h2>{o.release ? `Ready to pay the ${payee}` : `Ready to refund the ${payer}`}</h2>
+        <p>
+          The rule is met. Anyone can finish it: the contract runs the circuit once more and sends the money
+          {o.release ? ` to the ${payee}` : ` back to the ${payer}`}.
+        </p>
+        <div className="actions">
+          {connected ? (
+            <ActionButton kind={o.release ? 'go' : 'primary'} run={() => write('settle')}>
+              {o.release ? 'Pay out now' : 'Refund now'}
+            </ActionButton>
+          ) : (
+            <button className="btn primary" onClick={connect}>
+              Connect wallet to finish
+            </button>
+          )}
+        </div>
+      </section>
+    );
+
+  const mine = e.inputs
+    .map((inp, k) => ({ inp, k }))
+    .filter(({ inp, k }) => inp.kind === 'approval' && inp.approver.toLowerCase() === me && ((e.bits >> k) & 1) === 0);
+  const nextDeadline = e.inputs
+    .map((inp, k) => ({ inp, k }))
+    .filter((x): x is { inp: Extract<EscrowInput, { kind: 'after' }>; k: number } => x.inp.kind === 'after' && x.inp.at > now)
+    .sort((a, b) => a.inp.at - b.inp.at)[0];
+
+  return (
+    <section className="next">
+      <h2>{mine.length ? 'Waiting on you' : 'Waiting'}</h2>
+      {mine.length ? (
+        <p>Each signature is a small transaction from your wallet. Only sign what has actually happened.</p>
+      ) : (
+        <p>
+          Nothing moves until the rule below is met.
+          {nextDeadline && (
+            <>
+              {' '}
+              Next: <strong>{specs[nextDeadline.k].label.toLowerCase()}</strong> in {duration(nextDeadline.inp.at - now)}.
+            </>
+          )}
+          {!connected && ' Connect your wallet if you need to sign something.'}
+        </p>
+      )}
+      {mine.length > 0 && (
+        <div className="actions">
+          {mine.map(({ k }) => (
+            <ActionButton key={k} kind={blocking.has(specs[k].name) ? 'secondary' : 'primary'} run={() => write('approve', k)}>
+              Sign: {specs[k].label.toLowerCase()}
+            </ActionButton>
+          ))}
+        </div>
+      )}
+      {!connected && (
+        <div className="actions">
+          <button className="btn secondary" onClick={connect}>
+            Connect wallet
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+

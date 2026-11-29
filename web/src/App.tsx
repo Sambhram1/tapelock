@@ -1,10 +1,11 @@
 import { getAddress, isAddress, type Address } from 'viem';
-import { ESCROW_ADDRESS } from './config';
-import { short } from './components/ui';
+import { ESCROW_ADDRESS, EXPLORER, IS_TESTNET, NET } from './config';
+import { Logo, short } from './components/ui';
 import { useWallet, WalletProvider } from './lib/wallet';
 import { Create } from './pages/Create';
 import { EscrowPage } from './pages/EscrowPage';
 import { Home } from './pages/Home';
+import { HowItWorks } from './pages/HowItWorks';
 import { ESCROW_OVERRIDE_KEY, Setup } from './pages/Setup';
 import { useRoute } from './router';
 
@@ -19,9 +20,11 @@ function WalletButton() {
   const { wallet, connect, disconnect, connecting, error } = useWallet();
   return (
     <div className="wallet">
+      <span className={`net${IS_TESTNET ? ' testnet' : ''}`}>{NET.label}</span>
       {wallet ? (
-        <button className="btn secondary" onClick={disconnect} title="Disconnect">
-          {wallet.kind === 'dev' && <span className="badge warn">dev</span>} {short(wallet.address)}
+        <button className="btn secondary" onClick={disconnect} title="Disconnect this wallet">
+          {wallet.kind === 'dev' && <span className="badge warn">dev</span>}
+          <span className="mono">{short(wallet.address)}</span>
         </button>
       ) : (
         <button className="btn primary" onClick={connect} disabled={connecting}>
@@ -29,7 +32,7 @@ function WalletButton() {
         </button>
       )}
       {error && (
-        <span className="error small" role="alert">
+        <span className="wallet-error" role="alert">
           {error}
         </span>
       )}
@@ -42,28 +45,34 @@ function Shell() {
   const escrow = escrowAddress();
   let page;
   if (route.page === 'setup') page = <Setup escrow={escrow} />;
+  else if (route.page === 'how') page = <HowItWorks escrow={escrow} />;
   else if (!escrow)
     page = (
-      <div className="card">
+      <div className="not-found">
         <h1>Not deployed yet</h1>
-        <p>
+        <p className="muted">
           This build has no TapeLock escrow address. An operator can deploy one on the <a href="#/setup">setup page</a>.
         </p>
       </div>
     );
   else if (route.page === 'home') page = <Home escrow={escrow} />;
-  else if (route.page === 'new') page = <Create escrow={escrow} />;
+  else if (route.page === 'new') page = <Create key={route.template ?? ''} escrow={escrow} initialTemplate={route.template} />;
   else if (route.page === 'escrow') page = <EscrowPage key={route.id.toString()} escrow={escrow} id={route.id} />;
-  else page = <p>Page not found. <a href="#/">Go home</a></p>;
+  else
+    page = (
+      <div className="not-found">
+        <h1>Page not found</h1>
+        <p className="muted">
+          <a href="#/">Back to your escrows</a>
+        </p>
+      </div>
+    );
 
   return (
     <>
       <header className="top">
         <a href="#/" className="logo" aria-label="TapeLock home">
-          <span className="logo-mark" aria-hidden>
-            ⊼
-          </span>{' '}
-          TapeLock
+          <Logo /> TapeLock
         </a>
         <nav>
           <a href="#/" className={route.page === 'home' ? 'active' : ''}>
@@ -72,13 +81,24 @@ function Shell() {
           <a href="#/new" className={route.page === 'new' ? 'active' : ''}>
             New escrow
           </a>
+          <a href="#/how" className={route.page === 'how' ? 'active' : ''}>
+            How it works
+          </a>
         </nav>
         <WalletButton />
       </header>
       <main>{page}</main>
       <footer>
-        Settlement logic runs on <a href="https://github.com/TapeOutProtocol/TAPs" target="_blank" rel="noreferrer">TapeOut</a> circuits on
-        X Layer. Contracts are unaudited; use small amounts. <a href="#/setup">Operator setup</a>
+        <span>
+          Rules run as <a href="https://github.com/TapeOutProtocol/TAPs" target="_blank" rel="noreferrer">TapeOut</a> circuits on X Layer.
+          Unaudited: keep amounts small.
+        </span>
+        <span>
+          <a href={`${EXPLORER}/address/${escrow ?? ''}`} target="_blank" rel="noreferrer">
+            Contract
+          </a>{' '}
+          · <a href="#/setup">Operator setup</a>
+        </span>
       </footer>
     </>
   );

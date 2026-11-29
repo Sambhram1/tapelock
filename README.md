@@ -11,6 +11,8 @@ outcome can be re-checked in the browser by fetching the netlist and simulating 
 
 Built for X Layer TapeOut Accelerate.
 
+**Live app:** https://8-2-436.tapekit.org (onchain site `8.2.436.tape`, served from TapeOut DeWEB on X Layer)
+
 ## Layout
 
 | Path | What |
@@ -62,6 +64,20 @@ forge script script/DeployTestnet.s.sol --rpc-url xlayer_testnet --broadcast --b
 node script/record-testnet.mjs        # verifies onchain, writes deployments/ and web/.env.testnet
 cd ../web && npm run build -- --mode testnet
 ```
+
+## Publish to TapeOut DeWEB
+
+The app is stored onchain in the container of circuit #8 on the Stamp processor
+([TAP-10](https://github.com/TapeOutProtocol/TAPs/blob/main/TAPs/TAP-10.md)) and served by the tapekit.org gateway.
+
+```sh
+cd web
+npm run build                                   # mainnet build (web/.env.production)
+npm run deweb -- --circuit 8 --address 0x… --dry-run   # plan and cost, sends nothing
+DEWEB_PRIVATE_KEY=0x… npm run deweb -- --circuit 8     # upload changed files, activate the name, read back and verify
+```
+
+First publish costs the 0.08 OKB container fee plus ~0.004 OKB gas; later publishes pay gas only for changed files.
 
 ## Status
 
